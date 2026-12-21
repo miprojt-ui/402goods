@@ -246,7 +246,7 @@ async function payStablePrintOrder(order, draft) {
   let data = null;
   try { data = JSON.parse(text); } catch (_) {}
   let paymentResponse = null;
-  const pr = res.headers.get("x-payment-response");
+  const pr = res.headers.get("payment-response") || res.headers.get("x-payment-response");
   if (pr) {
     try { paymentResponse = JSON.parse(Buffer.from(pr, "base64").toString("utf8")); } catch (_) {}
   }
@@ -354,6 +354,11 @@ async function processOrder(fileName) {
   if (DRY_RUN) {
     log("  dry-run: would create StablePrint draft and pay via x402 (no spend)");
     return true;
+  }
+
+  if (order.supplier_draft_id || order.supplier_order_id) {
+    log(`  STOP: order already has supplier_draft_id=${order.supplier_draft_id || "none"} / supplier_order_id=${order.supplier_order_id || "none"}; manual review to avoid duplicate spend`);
+    return false;
   }
 
   let draft;
