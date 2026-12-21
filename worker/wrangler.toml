@@ -1,0 +1,14 @@
+name = "merch402-api"
+main = "src/index.js"
+compatibility_date = "2026-09-14"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+PAY_TO = "0x160eB82D01495c0E5353d24C83a70B409af60285"
+PAYMENT_NETWORK = "eip155:8453"
+FACILITATOR_URL = "https://facilitator.payai.network"
+PUBLIC_BASE_URL = "https://merch402-api.x402-crypto-price.workers.dev"
+PUBLIC_SITE_URL = "https://miprojt-ui.github.io/402goods"
+GITHUB_ORDERS_REPO = "miprojt-ui/402goods-orders"
+ORDERS_BRANCH = "main"
+STABLEPRINT_URL = "https://stableprint.dev"

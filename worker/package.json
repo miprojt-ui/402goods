@@ -1,0 +1,26 @@
+{
+  "name": "merch402-api",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "402 Goods — USDC-only print-on-demand storefront API (x402 on Base) with StablePrint/Prodigi fulfillment",
+  "scripts": {
+    "dev": "XDG_CONFIG_HOME=/home/wn/agente-ingresos/credentials/xdg wrangler dev --local --port 8788",
+    "deploy": "XDG_CONFIG_HOME=/home/wn/agente-ingresos/credentials/xdg wrangler deploy",
+    "fulfill": "node scripts/fulfill.mjs",
+    "fulfill:dry": "node scripts/fulfill.mjs --dry-run"
+  },
+  "dependencies": {
+    "@x402/core": "2.32.0",
+    "@x402/evm": "2.32.0",
+    "@x402/extensions": "2.32.0",
+    "@x402/fetch": "2.32.0",
+    "@x402/hono": "2.32.0",
+    "hono": "4.13.22",
+    "viem": "2.56.0"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.10",
+    "wrangler": "4.168.0"
+  }
+}
