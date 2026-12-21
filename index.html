@@ -104,7 +104,7 @@
         </ol>
         <div class="how-note">
           <strong>Why USDC?</strong>
-          <span>No card networks, no chargebacks and no bank account in the middle. Settlement is final and public on Base. If something arrives damaged or wrong, email <a href="mailto:miprojt@gmail.com">miprojt@gmail.com</a> with your order ID and a photo and we’ll make it right.</span>
+          <span>No card networks, no chargebacks and no bank account in the middle. USDC on Base settles instantly via x402. Prefer BTC, ETH, USDT, DAI or another coin? The checkout also opens an ATLOS-hosted page for other supported assets; non-USDC orders are confirmed on-chain, reviewed and converted before fulfillment (allow up to 24h). If something arrives damaged or wrong, email <a href="mailto:miprojt@gmail.com">miprojt@gmail.com</a> with your order ID and a photo and we’ll make it right.</span>
         </div>
       </div>
     </section>
@@ -155,6 +155,10 @@ curl -s -X POST <span class="s">"https://merch402-api.x402-crypto-price.workers.
         <details open>
           <summary>Do I really not need an account or a card?</summary>
           <p>Correct. There is no signup and no card checkout. You pay in USDC on Base through an EVM wallet (or an agent pays through x402). We collect only the shipping details needed to print and deliver your order.</p>
+        </details>
+        <details>
+          <summary>Can I pay with something other than USDC on Base?</summary>
+          <p>Yes. In the checkout you can choose <strong>ATLOS</strong> and pay with BTC, ETH, USDT, USDC, DAI or other supported assets from a wallet. ATLOS is non-custodial and sends funds directly to us after confirmation. USDC on Base is fulfilled by the automated pipeline; other assets are reviewed and converted before fulfillment, so allow up to 24h after confirmation.</p>
         </details>
         <details>
           <summary>What does “all-in price” mean?</summary>
@@ -270,7 +274,8 @@ curl -s -X POST <span class="s">"https://merch402-api.x402-crypto-price.workers.
             </div>
             <p class="form-error" id="form-error" role="alert" hidden></p>
             <button class="btn pay-btn" id="pay-btn" type="submit" disabled>Pay with wallet</button>
-            <p class="form-help" id="form-help">You’ll sign a USDC payment on Base in your EVM wallet. Nothing is charged until you approve it. No account is created.</p>
+            <button class="btn ghost pay-alt-btn" id="atlos-btn" type="button" disabled>Pay with BTC / ETH / USDT via ATLOS</button>
+            <p class="form-help" id="form-help">USDC on Base is confirmed automatically by your EVM wallet. Other coins (BTC, ETH, USDT, USDC, DAI and more via ATLOS) open a hosted checkout; non-USDC payments are reviewed and fulfilled within 24h after on-chain confirmation. Nothing is charged until you approve it. No account is created.</p>
           </form>
 
           <div class="order-success" id="order-success" hidden>

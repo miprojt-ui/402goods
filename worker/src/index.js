@@ -26,6 +26,7 @@ const NETWORK = process.env.PAYMENT_NETWORK || "eip155:8453";
 const PAY_TO = process.env.PAY_TO;
 const FACILITATOR_URL = process.env.FACILITATOR_URL || "https://facilitator.payai.network";
 const STABLEPRINT_URL = (process.env.STABLEPRINT_URL || "https://stableprint.dev").replace(/\/$/, "");
+const ATLOS_API_BASE = (process.env.ATLOS_API_BASE || "https://api.atlos.io/gateway/rest").replace(/\/$/, "");
 const PUBLIC_BASE_URL = (process.env.PUBLIC_BASE_URL || "https://merch402-api.x402-crypto-price.workers.dev").replace(/\/$/, "");
 const PUBLIC_SITE_URL = (process.env.PUBLIC_SITE_URL || "https://miprojt-ui.github.io/402goods").replace(/\/$/, "");
 const ORDERS_REPO = process.env.GITHUB_ORDERS_REPO || "miprojt-ui/402goods-orders";
@@ -318,6 +319,59 @@ async function clientIdAlreadyUsed(clientRequestId) {
   return false;
 }
 
+async function atlosCreateInvoice({ orderId, amountUsd, email, memo }) {
+  const merchantId = process.env.ATLOS_MERCHANT_ID;
+  const apiSecret = process.env.ATLOS_API_SECRET;
+  if (!merchantId || !apiSecret) {
+    const err = new Error("atlos_not_configured");
+    err.code = "not_configured";
+    throw err;
+  }
+  const payload = {
+    MerchantId: merchantId,
+    OrderId: orderId,
+    OrderAmount: Number(amountUsd),
+    OrderCurrency: "USD",
+    UserEmail: email || undefined,
+    Memo: memo || `402 Goods order ${orderId}`,
+    TimeExpire: new Date(Date.now() + 24 * 3600 * 1000).toISOString(),
+    SendEmail: false,
+    PostbackUrl: `${PUBLIC_BASE_URL}/api/atlos/postback`,
+  };
+  const res = await fetch(`${ATLOS_API_BASE}/Invoice/Create`, {
+    method: "POST",
+    headers: { "content-type": "application/json", ApiSecret: apiSecret, "user-agent": "402goods-api/1.0" },
+    body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(25_000),
+  });
+  const text = await res.text();
+  let data = null;
+  try { data = JSON.parse(text); } catch (_) {}
+  if (!res.ok || !data?.PaymentLink) {
+    const err = new Error(`atlos_invoice_failed_${res.status}`);
+    err.detail = text.slice(0, 200);
+    throw err;
+  }
+  return { invoice_id: data.Id, payment_link: data.PaymentLink };
+}
+
+async function verifyAtlosSignature(rawBody, signatureB64, secret) {
+  if (!rawBody || !signatureB64 || !secret) return false;
+  try {
+    const key = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(secret),
+      { name: "HMAC", hash: "SHA-256" },
+      false,
+      ["verify"],
+    );
+    const sig = Uint8Array.from(atob(signatureB64), (ch) => ch.charCodeAt(0));
+    return await crypto.subtle.verify("HMAC", key, sig, new TextEncoder().encode(rawBody));
+  } catch (_) {
+    return false;
+  }
+}
+
 function sanitizeOrder(order) {
   return {
     order_id: order.order_id,
@@ -336,7 +390,16 @@ function sanitizeOrder(order) {
     fulfilled_at: order.fulfilled_at || null,
     supplier_order_id: order.supplier_order_id || null,
     tracking: order.tracking || null,
-    payment: order.payment ? { tx_hash: order.payment.tx_hash || null, network: order.payment.network || NETWORK } : null,
+    payment: order.payment
+      ? {
+          provider: order.payment.provider || "x402",
+          tx_hash: order.payment.tx_hash || null,
+          network: order.payment.network || null,
+          blockchain: order.payment.blockchain || null,
+          asset: order.payment.asset || null,
+          invoice_id: order.payment.invoice_id || null,
+        }
+      : null,
   };
 }
 
@@ -577,6 +640,13 @@ app.get("/", (c) =>
       method: "POST",
       note: "Append product, design, size, color, country as query params. Returns 402 with live all-in price in USDC on Base.",
     },
+    altPayments: {
+      provider: "ATLOS",
+      order: `${PUBLIC_BASE_URL}/api/atlos/order`,
+      method: "POST",
+      assets: "BTC, ETH, USDT, USDC, DAI and other assets supported by ATLOS on EVM chains and Bitcoin",
+      note: "Free quote/validation same as x402. Creates a hosted ATLOS checkout link; postback marks the order for review. USDC on Base orders can follow the automated pipeline; other assets are reviewed/converted before fulfillment (up to 24h).",
+    },
     fulfillment: "StablePrint -> Prodigi network. Made to order. No account, no card, no KYC.",
     contact: CONTACT_EMAIL,
   }),
@@ -628,6 +698,152 @@ app.post("/api/orders/validate", async (c) => {
         : null,
     docs: `${PUBLIC_BASE_URL}/llms.txt`,
   });
+});
+
+app.post("/api/atlos/order", async (c) => {
+  const params = parseOrderParams(c.req.query());
+  if (params.error) return c.json({ error: params.error, message: params.message }, 400);
+  let body;
+  try {
+    body = await c.req.json();
+  } catch (_) {
+    return c.json({ error: "invalid_json", message: "Request body must be valid JSON." }, 400);
+  }
+  const v = validateOrderBody(body, params);
+  if (v.problems.length > 0) return c.json({ error: "validation_failed", problems: v.problems }, 400);
+  const q = await quote(params);
+  if (!q.sellable) return c.json({ error: "not_sellable", reason: q.reason }, 400);
+  try {
+    if (await clientIdAlreadyUsed(v.value.client_request_id)) {
+      return c.json({ error: "duplicate_client_request_id", message: "This client_request_id was already used for an order. Use a new one." }, 409);
+    }
+  } catch (err) {
+    console.error("client id duplicate check failed", String(err?.message || err));
+  }
+  const orderId = `ord_${crypto.randomUUID().replace(/-/g, "")}`;
+  let invoice;
+  try {
+    invoice = await atlosCreateInvoice({
+      orderId,
+      amountUsd: q.retail_price_usd,
+      email: v.value.buyer.email,
+      memo: `402 Goods ${params.design}/${params.product}/${params.size}/${params.color} to ${params.country}`,
+    });
+  } catch (err) {
+    if (err?.code === "not_configured") return c.json({ error: "atlos_not_configured" }, 503);
+    console.error("ATLOS invoice create failed", err?.message, err?.detail);
+    return c.json({ error: "atlos_invoice_failed" }, 502);
+  }
+  const product = PRODUCTS[params.product];
+  const record = {
+    order_id: orderId,
+    status: "awaiting_atlos_payment",
+    payment_method: "atlos",
+    created_at: nowIso(),
+    updated_at: nowIso(),
+    product: params.product,
+    design: params.design,
+    size: params.size,
+    color: params.color,
+    country: params.country,
+    quantity: 1,
+    retail_price_usd: q.retail_price_usd,
+    supplier_cost_usd: q.supplier_cost_usd,
+    margin_usd: q.margin_usd,
+    supplier_sku: product.supplierSku,
+    print_areas: product.printAreas,
+    attributes: params.product === "poster" ? {} : { color: params.color, size: params.size },
+    art_url: artworkUrl(params.design, params.product, params.colorObj),
+    client_request_id: v.value.client_request_id,
+    buyer: v.value.buyer,
+    shipping: v.value.shipping,
+    note: v.value.note,
+    payment: {
+      provider: "atlos",
+      invoice_id: invoice.invoice_id,
+      payment_link: invoice.payment_link,
+      order_amount_usd: q.retail_price_usd,
+      created_at: nowIso(),
+    },
+    fulfillment: { supplier: "stableprint", status: "not_started" },
+  };
+  const put = await githubPutFile(`orders/${orderId}.json`, record, `order ${orderId} awaiting ATLOS payment`);
+  if (!put.ok) {
+    console.error("ATLOS order persistence failed", put);
+    return c.json({ error: "order_storage_failed" }, 502);
+  }
+  const hash = await sha256Hex(v.value.client_request_id);
+  await githubPutFile(
+    `orders/by-client/${hash.slice(0, 40)}.json`,
+    { order_id: orderId, client_request_id: v.value.client_request_id, created_at: record.created_at, product: params.product, design: params.design, provider: "atlos" },
+    `order ${orderId} client id marker`,
+  ).catch((err) => console.error("ATLOS marker failed", String(err?.message || err)));
+  return c.json({
+    ok: true,
+    order_id: orderId,
+    status: "awaiting_atlos_payment",
+    payment_link: invoice.payment_link,
+    retail_price_usd: q.retail_price_usd,
+    currency: "USD",
+    message:
+      "Open payment_link to pay with BTC, ETH, USDT, USDC, DAI or other supported assets via ATLOS's hosted checkout. On-chain confirmation marks the order for review. USDC on Base follows the automated pipeline when verified; other assets are converted/reviewed before fulfillment (allow up to 24h).",
+    poll: `${PUBLIC_BASE_URL}/api/orders/${orderId}`,
+  });
+});
+
+app.post("/api/atlos/postback", async (c) => {
+  const raw = await c.req.text();
+  const signature = c.req.header("signature") || "";
+  const secret = process.env.ATLOS_API_SECRET || "";
+  if (!secret || !(await verifyAtlosSignature(raw, signature, secret))) {
+    return c.json({ error: "invalid_signature" }, 401);
+  }
+  let data;
+  try {
+    data = JSON.parse(raw);
+  } catch (_) {
+    return c.json({ error: "invalid_json" }, 400);
+  }
+  if (String(data.MerchantId || "") !== String(process.env.ATLOS_MERCHANT_ID || "")) {
+    return c.json({ error: "merchant_mismatch" }, 400);
+  }
+  const orderId = String(data.OrderId || "");
+  if (!/^ord_[a-f0-9]{16,64}$/.test(orderId)) return c.json({ error: "invalid_order_id" }, 400);
+  const file = await githubGetFile(`orders/${orderId}.json`);
+  if (!file.configured) return c.json({ error: "order_storage_not_configured" }, 503);
+  if (file.status !== 200 || !file.file?.json) return c.json({ error: "order_not_found" }, 404);
+  const order = file.file.json;
+  if (["atlos_paid_review", "atlos_underpaid_review", "paid", "fulfilled"].includes(order.status)) {
+    return c.json({ ok: true, already_recorded: true, status: order.status });
+  }
+  if (Number(data.Status) !== 100) return c.json({ ok: true, ignored: "status_not_100" });
+  const paid = Number(data.PaidAmount);
+  const due = Number(order.retail_price_usd);
+  const underpaid = !Number.isFinite(paid) || paid + 0.01 < due * 0.98;
+  order.status = underpaid ? "atlos_underpaid_review" : "atlos_paid_review";
+  order.updated_at = nowIso();
+  order.payment = {
+    ...(order.payment || {}),
+    provider: "atlos",
+    transaction_id: data.TransactionId || null,
+    blockchain: data.Blockchain || null,
+    asset: data.Asset || null,
+    tx_hash: data.BlockchainHash || null,
+    user_wallet: data.UserWallet || null,
+    paid_amount: Number.isFinite(paid) ? paid : null,
+    fee: data.Fee ?? null,
+    order_amount_usd: data.OrderAmount ?? due,
+    order_currency: data.OrderCurrency || "USD",
+    time_sent: data.TimeSent || null,
+    postback_received_at: nowIso(),
+  };
+  order.fulfillment = { ...(order.fulfillment || {}), status: underpaid ? "awaiting_review_underpaid" : "awaiting_manual_review" };
+  const put = await githubPutFile(`orders/${orderId}.json`, order, `order ${orderId} ATLOS ${order.status}`, file.file.sha);
+  if (!put.ok) {
+    console.error("ATLOS order update failed", put);
+    return c.json({ error: "order_update_failed" }, 502);
+  }
+  return c.json({ ok: true, order_id: orderId, status: order.status });
 });
 
 app.get("/api/orders/:orderId", async (c) => {
@@ -750,6 +966,12 @@ Body:
 The first unpaid call returns HTTP 402 with a PAYMENT-REQUIRED header. The amount is the live all-in retail price in USDC on Base, paid to ${PAY_TO}. A compliant x402 client can sign and retry automatically. IMPORTANT: some x402 client defaults cap a single payment at $1; set your per-payment cap to at least $70 (or your chosen product price) before paying.
 After a 2xx response the facilitator settles the USDC payment; the order is then recorded for fulfillment. Poll GET ${PUBLIC_BASE_URL}/api/orders/{order_id}. Order status values: paid (recorded, awaiting fulfillment), fulfilled, fulfillment_failed. Only settled payments are counted; an unpaid 402 is not an order.
 
+## Other coins: ATLOS hosted checkout (BTC, ETH, USDT, USDC, DAI, ...)
+If the buyer wants to pay with something other than USDC on Base, POST the same body to:
+${PUBLIC_BASE_URL}/api/atlos/order?product=tee&design=402&size=m&color=black&country=US
+
+The response contains { ok, order_id, payment_link, status: "awaiting_atlos_payment" }. Open payment_link (atlos.io hosted checkout); the buyer connects a wallet or uses the supported asset flow. ATLOS sends a signed postback to ${PUBLIC_BASE_URL}/api/atlos/postback. Orders are marked atlos_paid_review (or atlos_underpaid_review) and are reviewed/converted before fulfillment; allow up to 24h for non-USDC assets. USDC on Base paid via ATLOS can be verified on-chain and follow the automated pipeline. Never send crypto to an address or link that is not returned by this API.
+
 ## Notes for agents
 - product/design/size/color/country MUST be query parameters on POST /api/orders so the price can be quoted before payment.
 - Use a new client_request_id for each order; reusing a settled id is rejected with 409 and should not be paid.
@@ -821,6 +1043,25 @@ app.get("/openapi.json", (c) =>
           summary: "Order status (no personal data)",
           parameters: [{ name: "orderId", in: "path", required: true, schema: { type: "string" } }],
           responses: { "200": { description: "Order status" }, "404": { description: "Not found" } },
+        },
+      },
+      "/api/atlos/order": {
+        post: {
+          summary: "Create a hosted ATLOS checkout for BTC / ETH / USDT / USDC / DAI / other assets (non-USDC reviewed before fulfillment)",
+          parameters: [
+            { name: "product", in: "query", required: true, schema: { type: "string", enum: PRODUCT_IDS } },
+            { name: "design", in: "query", required: true, schema: { type: "string", enum: DESIGN_IDS } },
+            { name: "size", in: "query", required: true, schema: { type: "string" } },
+            { name: "color", in: "query", required: true, schema: { type: "string" } },
+            { name: "country", in: "query", required: true, schema: { type: "string" } },
+          ],
+          responses: { "200": { description: "Hosted payment link and order id" }, "400": { description: "Invalid order" }, "409": { description: "Duplicate client_request_id" }, "502": { description: "ATLOS invoice creation failed" }, "503": { description: "ATLOS not configured" } },
+        },
+      },
+      "/api/atlos/postback": {
+        post: {
+          summary: "ATLOS signed postback receiver (HMAC-SHA256 in Signature header); updates the private order queue",
+          responses: { "200": { description: "Processed or already recorded" }, "401": { description: "Invalid signature" } },
         },
       },
     },

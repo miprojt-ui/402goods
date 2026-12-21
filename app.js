@@ -247,13 +247,17 @@
   function setPayEnabled(enabled) {
     const btn = $("#pay-btn");
     btn.disabled = !enabled || state.busy;
+    const alt = $("#atlos-btn");
+    if (alt) alt.disabled = !enabled || state.busy;
   }
 
   function updatePayLabel() {
     const btn = $("#pay-btn");
+    const alt = $("#atlos-btn");
     if (state.busy) return;
     if (state.quote?.sellable) btn.textContent = `Pay ${money(state.quote.retail_price_usd)} in USDC on Base`;
     else btn.textContent = "Pay with wallet";
+    if (alt) alt.textContent = "Pay with BTC / ETH / USDT via ATLOS";
   }
 
   function openModal(designId) {
@@ -354,17 +358,66 @@
     statusEl.textContent = "settling — check the status link in a minute";
   }
 
+  async function prepareOrderBody() {
+    $("#form-error").hidden = true;
+    if (!state.quote?.sellable) throw new Error("Get a valid all-in quote first.");
+    const body = collectBody();
+    const missing = basicCheck(body);
+    if (missing.length) throw new Error(`Please fill in: ${missing.join(", ")}.`);
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(body.buyer.email)) throw new Error("Please enter a valid email.");
+    const qs = quoteQuery();
+    const pre = await fetchJson(`${API_BASE}/api/orders/validate?${qs}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!pre.ok || !pre.body?.valid) {
+      const problems = pre.body?.problems?.length ? pre.body.problems.join("; ") : (pre.body?.message || pre.body?.error || "Order validation failed.");
+      throw new Error(problems);
+    }
+    state.quote = pre.body.quote;
+    return { body, qs };
+  }
+
+  async function onAtlosPay() {
+    if (state.busy) return;
+    $("#form-error").hidden = true;
+    try {
+      state.busy = true;
+      setPayEnabled(false);
+      const btn = $("#atlos-btn");
+      btn.textContent = "Creating ATLOS checkout…";
+      const { body, qs } = await prepareOrderBody();
+      const result = await fetchJson(`${API_BASE}/api/atlos/order?${qs}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!result.ok || !result.body?.payment_link) {
+        const code = result.body?.error || "";
+        if (code === "atlos_not_configured") throw new Error("Multi-coin checkout is not configured right now. Please use USDC on Base.");
+        throw new Error(result.body?.message || code || `HTTP ${result.status}`);
+      }
+      btn.textContent = "Redirecting to ATLOS…";
+      window.location.assign(result.body.payment_link);
+      return;
+    } catch (err) {
+      showError(String(err?.message || err));
+      state.busy = false;
+      setPayEnabled(Boolean(state.quote?.sellable));
+      updatePayLabel();
+      const btn = $("#atlos-btn");
+      if (btn) btn.textContent = "Pay with BTC / ETH / USDT via ATLOS";
+    }
+  }
+
   async function onPay(event) {
     event.preventDefault();
     if (state.busy) return;
     $("#form-error").hidden = true;
     if (!state.quote?.sellable) { showError("Get a valid all-in quote first."); return; }
-    const body = collectBody();
-    const missing = basicCheck(body);
-    if (missing.length) { showError(`Please fill in: ${missing.join(", ")}.`); return; }
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(body.buyer.email)) { showError("Please enter a valid email."); return; }
     if (!window.hasEvmWallet || !window.hasEvmWallet()) {
-      showError("No EVM wallet found in this browser. Use a browser wallet with Base and USDC, or point an agent at /llms.txt to order through x402.");
+      showError("No EVM wallet found in this browser. Use a browser wallet with Base and USDC, or choose the ATLOS option for BTC / ETH / USDT, or point an agent at /llms.txt.");
       return;
     }
     state.busy = true;
@@ -372,17 +425,7 @@
     const btn = $("#pay-btn");
     btn.textContent = "Checking order…";
     try {
-      const qs = quoteQuery();
-      const pre = await fetchJson(`${API_BASE}/api/orders/validate?${qs}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!pre.ok || !pre.body?.valid) {
-        const problems = pre.body?.problems?.length ? pre.body.problems.join("; ") : (pre.body?.message || pre.body?.error || "Order validation failed.");
-        throw new Error(problems);
-      }
-      state.quote = pre.body.quote;
+      const { body, qs } = await prepareOrderBody();
       btn.textContent = "Confirm in your wallet…";
       const result = await window.pay402(`${API_BASE}/api/orders?${qs}`, {
         method: "POST",
@@ -451,6 +494,7 @@
       });
     });
     $("#order-form").addEventListener("submit", onPay);
+    $("#atlos-btn")?.addEventListener("click", onAtlosPay);
     document.querySelectorAll("[data-close-modal]").forEach((n) => n.addEventListener("click", closeModal));
     document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#order-modal").hidden) closeModal(); });
     document.querySelectorAll(".copy-btn").forEach((btn) => {
