@@ -333,9 +333,9 @@ function recordLedger(order, supplierOrderId, supplierTx, supplierChargedUsd) {
 async function processOrder(fileName) {
   const filePath = `orders/${fileName}`;
   const existing = await ghGetFile(filePath);
-  if (!existing) return;
+  if (!existing) return true;
   const order = existing.json;
-  if (order.status !== "paid") return;
+  if (order.status !== "paid") return true;
   log(`processing ${order.order_id} ${order.design}/${order.product}/${order.size}/${order.color} -> ${order.country} retail=${order.retail_price_usd} cost=${order.supplier_cost_usd}`);
 
   const pay = await verifyCustomerPayment(order);
@@ -347,13 +347,13 @@ async function processOrder(fileName) {
       order.updated_at = new Date().toISOString();
       await ghPutFile(filePath, order, `order ${order.order_id} payment check failed`, existing.sha);
     }
-    return;
+    return false;
   }
   log(`  payment verified on-chain: ${pay.txHash} (received ${pay.received_atomic} atomic USDC)`);
 
   if (DRY_RUN) {
     log("  dry-run: would create StablePrint draft and pay via x402 (no spend)");
-    return;
+    return true;
   }
 
   let draft;
@@ -365,7 +365,7 @@ async function processOrder(fileName) {
     order.failure_reason = `draft_failed: ${err.message}`.slice(0, 500);
     order.updated_at = new Date().toISOString();
     await ghPutFile(filePath, order, `order ${order.order_id} draft failed`, existing.sha);
-    return;
+    return false;
   }
 
   const supplierTotal = Number(draft.total);
@@ -379,7 +379,7 @@ async function processOrder(fileName) {
     order.updated_at = new Date().toISOString();
     await ghPutFile(filePath, order, `order ${order.order_id} supplier price mismatch`, existing.sha);
     log(`  ABORT: ${order.failure_reason}`);
-    return;
+    return false;
   }
 
   order.supplier_draft_id = draft.draft_id;
@@ -397,7 +397,7 @@ async function processOrder(fileName) {
     order.supplier_payment_response = err.paymentResponse || null;
     order.updated_at = new Date().toISOString();
     await ghPutFile(filePath, order, `order ${order.order_id} supplier payment failed`, midway.content?.sha);
-    return;
+    return false;
   }
 
   const supplierOrder = paid.order;
@@ -440,20 +440,25 @@ async function processOrder(fileName) {
   await ghPutFile(filePath, redacted, `order ${order.order_id} fulfilled`, midway.content?.sha);
   recordLedger(order, supplierOrder.order_id, supplierTx, supplierTotal);
   log(`  DONE ${order.order_id}: fulfilled, ledger updated (net +$${(Number(order.retail_price_usd) - recordedCost).toFixed(2)})`);
+  return true;
 }
 
 async function main() {
   log(`402 Goods fulfiller start${DRY_RUN ? " (DRY RUN)" : ""}; wallet=${account.address}`);
   const files = await listOrderFiles();
   log(`order files: ${files.length}`);
+  let failures = 0;
   for (const f of files) {
     try {
-      await processOrder(f);
+      const ok = await processOrder(f);
+      if (ok === false) failures++;
     } catch (err) {
+      failures++;
       log(`ERROR processing ${f}: ${err.message}`);
     }
   }
-  log("done");
+  log(`done (${DRY_RUN ? "dry-run; " : ""}failures=${failures})`);
+  if (failures > 0) process.exitCode = 2;
 }
 
 main().catch((err) => {
