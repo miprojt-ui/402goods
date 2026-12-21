@@ -412,10 +412,13 @@ const orderPaymentOption = {
   payTo: PAY_TO,
   maxTimeoutSeconds: 300,
   price: async (context) => {
+    // Unpaid discovery/scanner probes may omit query params. Always return a valid
+    // 402 challenge; the handler rejects malformed or unsellable orders before
+    // settlement, so a probe can never be charged for an invalid order.
     const params = parseOrderParams(queryFromAdapter(context.adapter));
-    if (params.error) throw new Error(params.message);
-    const q = await quote(params);
-    if (!q.sellable) throw new Error(q.reason || "not_sellable");
+    if (params.error) return "$34.99";
+    const q = await quote(params).catch(() => ({ sellable: false }));
+    if (!q.sellable) return "$34.99";
     return `$${q.retail_price_usd.toFixed(2)}`;
   },
 };
@@ -489,8 +492,20 @@ let facilitatorInitialization;
 app.use("*", cors({
   origin: "*",
   allowMethods: ["GET", "POST", "OPTIONS"],
-  allowHeaders: ["Content-Type", "Authorization", "X-PAYMENT", "Payment-Signature", "X-Client-Request-Id"],
-  exposeHeaders: ["PAYMENT-REQUIRED", "X-PAYMENT-RESPONSE", "WWW-Authenticate", "X-Order-Id"],
+  // The official @x402/fetch browser wrapper sets Access-Control-Expose-Headers on the
+  // retried request, so the preflight must allow it. Allow both payment header versions.
+  allowHeaders: [
+    "Content-Type",
+    "Authorization",
+    "X-PAYMENT",
+    "Payment-Signature",
+    "PAYMENT-SIGNATURE",
+    "PAYMENT-RESPONSE",
+    "X-PAYMENT-RESPONSE",
+    "X-Client-Request-Id",
+    "Access-Control-Expose-Headers",
+  ],
+  exposeHeaders: ["PAYMENT-REQUIRED", "PAYMENT-RESPONSE", "X-PAYMENT-RESPONSE", "WWW-Authenticate", "X-Order-Id"],
   maxAge: 86400,
 }));
 

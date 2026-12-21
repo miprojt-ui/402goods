@@ -17,6 +17,17 @@
     supplier_quote_unreachable: "The print partner did not answer. Try again in a moment.",
     supplier_quote_failed: "Could not quote that combination. Try another size or color.",
   };
+  const PAY_ERROR_TEXT = {
+    invalid_exact_evm_insufficient_balance: "Insufficient USDC balance on Base for this order. Add USDC on Base to your wallet and try again — nothing was charged.",
+    invalid_exact_evm_signature: "The payment network rejected the wallet signature. Smart-wallet / EIP-7702 accounts may need a compatible x402 signer — nothing was charged.",
+    invalid_exact_evm_authorization_valid_before_expired: "The payment request expired before it was confirmed. Please try again.",
+    invalid_exact_evm_authorization_value_mismatch: "The quoted price changed. Please try again.",
+    duplicate_client_request_id: "This order reference was already used. Please try again.",
+  };
+  function friendlyPayError(code, fallback) {
+    if (code && PAY_ERROR_TEXT[code]) return PAY_ERROR_TEXT[code];
+    return fallback || code || "Payment failed. Nothing was charged.";
+  }
 
   let catalog = null;
   const state = {
@@ -379,8 +390,10 @@
         body: JSON.stringify(body),
       });
       if (!result.ok || !result.body?.ok) {
+        const code = result.body?.error || result.body?.reason || "";
         const detail = result.body?.message || result.body?.error || `HTTP ${result.status}`;
         const problems = result.body?.problems?.length ? `: ${result.body.problems.join("; ")}` : "";
+        if (PAY_ERROR_TEXT[code]) throw new Error(friendlyPayError(code));
         throw new Error(`${detail}${problems}`);
       }
       const orderId = result.body.order_id;
@@ -396,6 +409,7 @@
       let msg = String(err?.message || err);
       if (err?.code === 4001 || /user rejected|rejected the request|denied transaction/i.test(msg)) msg = "Payment cancelled in your wallet. Nothing was charged.";
       else if (err?.code === "NO_WALLET") msg = "No EVM wallet found in this browser.";
+      else if (PAY_ERROR_TEXT[msg]) msg = friendlyPayError(msg);
       showError(msg);
     } finally {
       state.busy = false;
