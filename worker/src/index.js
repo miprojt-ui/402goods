@@ -584,6 +584,14 @@ app.get("/", (c) =>
 
 app.get("/health", (c) => c.json({ ok: true, service: "402goods-api", time: nowIso() }));
 
+app.get("/.well-known/a2a-marketplace-claim.txt", (c) => {
+  const tokens = String(process.env.HANDORA_CLAIM_TOKENS || "")
+    .split(/\s+/)
+    .filter(Boolean);
+  if (tokens.length === 0) return c.text("", 404);
+  return c.text(tokens.join("\n") + "\n", 200, { "content-type": "text/plain; charset=utf-8" });
+});
+
 app.get("/api/catalog", (c) => c.json(publicCatalog()));
 
 app.get("/api/quote", async (c) => {
