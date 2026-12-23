@@ -23,6 +23,19 @@ import { renderHome, renderArtPack, renderOrders, renderCatalog, renderDiscovery
 
 const app = new Hono();
 
+// Normalize a single trailing slash (/api/art-pack/ -> /api/art-pack) so
+// directory probes and clients that append a slash reach the same routes.
+app.use("*", async (c, next) => {
+  const path = c.req.path;
+  if (path.length > 1 && path.endsWith("/")) {
+    const url = new URL(c.req.url);
+    url.pathname = path.replace(/\/+$/, "");
+    const req = new Request(url.toString(), c.req.raw);
+    return app.fetch(req, c.env, c.executionCtx);
+  }
+  return next();
+});
+
 const NETWORK = process.env.PAYMENT_NETWORK || "eip155:8453";
 const PAY_TO = process.env.PAY_TO;
 const FACILITATOR_URL = process.env.FACILITATOR_URL || "https://facilitator.payai.network";
@@ -742,6 +755,11 @@ app.get("/", (c) => {
 });
 
 app.get("/health", (c) => c.json({ ok: true, service: "402goods-api", time: nowIso() }));
+
+// 402 Index domain verification file (hash only, no trailing newline).
+app.get("/.well-known/402index-verify.txt", (c) =>
+  c.text("e2b804a9c36b6652a5b16b799684b8b1017211b89314b2ca7cf65d587e4b47ed", 200, { "content-type": "text/plain; charset=utf-8" }),
+);
 
 app.get("/.well-known/a2a-marketplace-claim.txt", (c) => {
   const tokens = String(process.env.HANDORA_CLAIM_TOKENS || "")

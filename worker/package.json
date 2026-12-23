@@ -6,7 +6,7 @@
   "description": "402 Goods — USDC-only print-on-demand storefront API (x402 on Base) with StablePrint/Prodigi fulfillment",
   "scripts": {
     "dev": "XDG_CONFIG_HOME=/home/wn/agente-ingresos/credentials/xdg wrangler dev --local --port 8788",
-    "deploy": "XDG_CONFIG_HOME=/home/wn/agente-ingresos/credentials/xdg wrangler deploy",
+    "deploy": "XDG_CONFIG_HOME=/home/wn/agente-ingresos/credentials/xdg wrangler deploy --config wrangler.toml",
     "fulfill": "node scripts/fulfill.mjs",
     "fulfill:dry": "node scripts/fulfill.mjs --dry-run"
   },
