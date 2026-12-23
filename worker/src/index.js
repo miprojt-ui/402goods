@@ -37,6 +37,15 @@ const SERVICE_NAME = "402 Goods";
 const SERVICE_DESCRIPTION =
   "USDC-only print-on-demand merch for the agent economy. Choose an original 402 Goods design, get an all-in price for your destination, pay in USDC on Base via x402, and Prodigi prints and ships the order. No account, no card, no cart.";
 
+const DIGITAL_PACK_PRICE_USD = 1.0;
+const DIGITAL_PACK_ITEMS = [
+  { id: "402", title: "402 Payment Required — poster art", url: `${PUBLIC_SITE_URL}/designs/402-poster.png` },
+  { id: "ship-it", title: "Ship It — poster art", url: `${PUBLIC_SITE_URL}/designs/ship-it-poster.png` },
+  { id: "human-loop", title: "Human In The Loop — poster art", url: `${PUBLIC_SITE_URL}/designs/human-loop-poster.png` },
+  { id: "pipeline", title: "Pipeline — poster art", url: `${PUBLIC_SITE_URL}/designs/pipeline-poster.png` },
+];
+const DIGITAL_PACK_DESCRIPTION = "Instant digital art pack: four high-resolution 402 Goods poster PNGs (402, Ship It, Human In The Loop, Pipeline) delivered as download links after a $1.00 USDC x402 payment on Base. No shipping, no account, no KYC. Personal-use license.";
+
 if (!PAY_TO) throw new Error("PAY_TO is required");
 
 // ---------- tiny helpers ----------
@@ -441,9 +450,14 @@ resourceServer.onAfterSettle(async (ctx) => {
       console.error("settled order had no pending record", { hasClientRequestId: Boolean(clientRequestId) });
       return;
     }
-    record.status = "paid";
     record.paid_at = nowIso();
     record.updated_at = record.paid_at;
+    if (record.fulfillment?.supplier === "digital") {
+      record.status = "digital_delivered";
+      record.fulfillment = { ...record.fulfillment, status: "delivered", delivered_at: record.paid_at };
+    } else {
+      record.status = "paid";
+    }
     const result = ctx.result || {};
     record.payment = {
       network: result.network || NETWORK,
@@ -543,6 +557,40 @@ const paidMiddleware = paymentMiddleware(
         }),
       },
     },
+    "POST /api/art-pack": {
+      accepts: [{ scheme: "exact", network: NETWORK, payTo: PAY_TO, maxTimeoutSeconds: 300, price: "$1.00" }],
+      resource: `${PUBLIC_BASE_URL}/api/art-pack`,
+      description: DIGITAL_PACK_DESCRIPTION,
+      mimeType: "application/json",
+      serviceName: SERVICE_NAME,
+      tags: ["digital", "art", "download", "x402", "usdc", "base", "under-1-dollar"],
+      iconUrl: `${PUBLIC_SITE_URL}/assets/promo-square.png`,
+      extensions: {
+        ...declareDiscoveryExtension({
+          input: { client_request_id: "art-pack-example-001", email: "buyer@example.com" },
+          inputSchema: {
+            type: "object",
+            properties: {
+              client_request_id: { type: "string", minLength: 8, maxLength: 128 },
+              email: { type: "string", format: "email" },
+            },
+            required: ["client_request_id"],
+          },
+          bodyType: "json",
+          output: {
+            example: {
+              ok: true,
+              order_id: "ord_0123456789abcdef",
+              status: "payment_verified",
+              retail_price_usd: 1,
+              downloads: DIGITAL_PACK_ITEMS,
+              message: "Payment verified; settlement completes in a few seconds.",
+            },
+            schema: { type: "object" },
+          },
+        }),
+      },
+    },
   },
   resourceServer,
   undefined,
@@ -573,7 +621,7 @@ app.use("*", cors({
 }));
 
 app.use(async (c, next) => {
-  if (c.req.method === "POST" && c.req.path === "/api/orders") {
+  if (c.req.method === "POST" && (c.req.path === "/api/orders" || c.req.path === "/api/art-pack")) {
     if (!facilitatorInitialization) {
       facilitatorInitialization = resourceServer.initialize().catch((error) => {
         facilitatorInitialization = undefined;
@@ -614,6 +662,22 @@ const DISCOVERY_MANIFEST = {
       description: SERVICE_DESCRIPTION,
       accepts: DISCOVERY_ACCEPTS,
     },
+    {
+      url: `${PUBLIC_BASE_URL}/api/art-pack`,
+      method: "POST",
+      description: DIGITAL_PACK_DESCRIPTION,
+      accepts: [
+        {
+          scheme: "exact",
+          network: NETWORK,
+          amount: "1000000",
+          asset: USDC_BASE,
+          payTo: PAY_TO,
+          maxTimeoutSeconds: 300,
+          extra: { name: "USD Coin", version: "2" },
+        },
+      ],
+    },
   ],
 };
 
@@ -639,6 +703,12 @@ app.get("/", (c) =>
       order: `${PUBLIC_BASE_URL}/api/orders`,
       method: "POST",
       note: "Append product, design, size, color, country as query params. Returns 402 with live all-in price in USDC on Base.",
+    },
+    digitalArtPack: {
+      order: `${PUBLIC_BASE_URL}/api/art-pack`,
+      method: "POST",
+      price_usd: DIGITAL_PACK_PRICE_USD,
+      note: "Instant download. JSON body: client_request_id (required), optional email. Pay $1.00 USDC on Base via x402; download links are returned after payment verification.",
     },
     altPayments: {
       provider: "ATLOS",
@@ -928,6 +998,74 @@ app.post("/api/orders", async (c) => {
   });
 });
 
+// Paid digital art-pack handler ($1.00 x402). Runs only after x402 verification.
+app.post("/api/art-pack", async (c) => {
+  let body;
+  try {
+    body = await c.req.json();
+  } catch (_) {
+    return c.json({ error: "invalid_json", message: "Request body must be valid JSON." }, 400);
+  }
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return c.json({ error: "validation_failed", problems: ["body must be a JSON object"] }, 400);
+  }
+  const clientRequestId = str(body.client_request_id, 128);
+  const email = body.email ? str(body.email, 254) : null;
+  const problems = [];
+  if (!CLIENT_ID_RE.test(clientRequestId)) problems.push("client_request_id is required and must match ^[A-Za-z0-9._:-]{8,128}$");
+  if (email && !EMAIL_RE.test(email)) problems.push("email must be a valid email address when provided");
+  if (problems.length > 0) return c.json({ error: "validation_failed", problems }, 400);
+  try {
+    if (await clientIdAlreadyUsed(clientRequestId)) {
+      return c.json({ error: "duplicate_client_request_id", message: "This client_request_id was already used for an order. Use a new client_request_id for a new order." }, 409);
+    }
+  } catch (err) {
+    console.error("client id duplicate check failed", String(err?.message || err));
+  }
+  const orderId = `ord_${crypto.randomUUID().replace(/-/g, "")}`;
+  const record = {
+    order_id: orderId,
+    status: "payment_verified",
+    payment_method: "x402",
+    created_at: nowIso(),
+    updated_at: nowIso(),
+    product: "art-pack",
+    design: "art-pack",
+    size: "digital",
+    color: "digital",
+    country: "digital",
+    quantity: 1,
+    retail_price_usd: DIGITAL_PACK_PRICE_USD,
+    supplier_cost_usd: 0,
+    margin_usd: DIGITAL_PACK_PRICE_USD,
+    client_request_id: clientRequestId,
+    buyer: email ? { email } : null,
+    shipping: null,
+    note: str(body.note, 500) || null,
+    digital_items: DIGITAL_PACK_ITEMS,
+    license: "Personal use only. Do not resell, redistribute, or use as a trademark. Designs remain the property of 402 Goods.",
+    payment: null,
+    fulfillment: { supplier: "digital", status: "pending" },
+  };
+  pendingOrders.set(clientRequestId, record);
+  if (pendingOrders.size > 100) {
+    const oldest = pendingOrders.keys().next().value;
+    pendingOrders.delete(oldest);
+  }
+  c.header("X-Order-Id", orderId);
+  return c.json({
+    ok: true,
+    order_id: orderId,
+    status: "payment_verified",
+    retail_price_usd: DIGITAL_PACK_PRICE_USD,
+    currency: "USD",
+    downloads: DIGITAL_PACK_ITEMS,
+    license: record.license,
+    message: "Payment verified; settlement completes in a few seconds. The four download links below are your 402 Goods digital art pack. The order is recorded as digital_delivered after settlement; no shipping involved.",
+    poll: `${PUBLIC_BASE_URL}/api/orders/${orderId}`,
+  });
+});
+
 // ---------- docs ----------
 
 app.get("/llms.txt", (c) =>
@@ -966,6 +1104,14 @@ Body:
 The first unpaid call returns HTTP 402 with a PAYMENT-REQUIRED header. The amount is the live all-in retail price in USDC on Base, paid to ${PAY_TO}. A compliant x402 client can sign and retry automatically. IMPORTANT: some x402 client defaults cap a single payment at $1; set your per-payment cap to at least $70 (or your chosen product price) before paying.
 After a 2xx response the facilitator settles the USDC payment; the order is then recorded for fulfillment. Poll GET ${PUBLIC_BASE_URL}/api/orders/{order_id}. Order status values: paid (recorded, awaiting fulfillment), fulfilled, fulfillment_failed. Only settled payments are counted; an unpaid 402 is not an order.
 
+## Instant digital art pack ($1.00, x402)
+If an agent or human wants an instant, low-ticket purchase (under the common $1 x402 client cap), POST:
+${PUBLIC_BASE_URL}/api/art-pack
+Headers: Content-Type: application/json, plus the x402 payment header on the retry.
+Body: { "client_request_id": "unique-id-8-to-128-chars", "email": "optional@example.com" }
+Price: $1.00 USDC on Base (${NETWORK}), paid to ${PAY_TO}. No shipping, no supplier quote, no KYC.
+After payment verification the response includes four download links (high-resolution poster PNGs for the 402, Ship It, Human In The Loop and Pipeline designs) and a personal-use license. A settled order is recorded as digital_delivered.
+
 ## Other coins: ATLOS hosted checkout (BTC, ETH, USDT, USDC, DAI, ...)
 If the buyer wants to pay with something other than USDC on Base, POST the same body to:
 ${PUBLIC_BASE_URL}/api/atlos/order?product=tee&design=402&size=m&color=black&country=US
@@ -991,7 +1137,7 @@ app.get("/openapi.json", (c) =>
       version: "1.0.0",
       description: SERVICE_DESCRIPTION,
       contact: { email: CONTACT_EMAIL, url: PUBLIC_SITE_URL },
-      "x-guidance": `Start with GET /api/quote and POST /api/orders/validate. The paid POST /api/orders route uses x402 exact USDC payments on Base (${NETWORK}) with a dynamic all-in price. product, design, size, color, country are query parameters; buyer, shipping and client_request_id are JSON body fields. Set x402 client per-payment cap to at least $70 because merch orders cost more than $1. Full agent guide: /llms.txt`,
+      "x-guidance": `Start with GET /api/quote and POST /api/orders/validate for physical merch. The paid POST /api/orders route uses x402 exact USDC payments on Base (${NETWORK}) with a dynamic all-in price; set x402 client per-payment cap to at least $70 because merch orders cost more than $1. For an instant $1.00 digital art pack (within the common $1 x402 client cap), POST /api/art-pack with {client_request_id} and pay 1.00 USDC on Base. Full agent guide: /llms.txt`,
     },
     servers: [{ url: PUBLIC_BASE_URL }],
     paths: {
@@ -1022,6 +1168,31 @@ app.get("/openapi.json", (c) =>
             { name: "country", in: "query", required: true, schema: { type: "string" } },
           ],
           responses: { "200": { description: "Validation and quote" } },
+        },
+      },
+      "/api/art-pack": {
+        post: {
+          summary: "Buy the instant $1 402 Goods digital art pack via x402",
+          description: DIGITAL_PACK_DESCRIPTION,
+          requestBody: {
+            required: true,
+            content: {
+              "application/json": {
+                schema: {
+                  type: "object",
+                  properties: {
+                    client_request_id: { type: "string", minLength: 8, maxLength: 128 },
+                    email: { type: "string", format: "email" },
+                  },
+                  required: ["client_request_id"],
+                },
+              },
+            },
+          },
+          responses: {
+            "200": { description: "Payment verified; download links returned" },
+            "402": { description: "x402 payment required: 1.00 USDC on Base" },
+          },
         },
       },
       "/api/orders": {
