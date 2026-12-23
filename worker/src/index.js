@@ -19,6 +19,7 @@ import {
   retailPrice,
   publicCatalog,
 } from "./catalog.js";
+import { renderHome, renderArtPack, renderOrders, renderCatalog, renderDiscovery } from "./pages.js";
 
 const app = new Hono();
 
@@ -681,12 +682,30 @@ const DISCOVERY_MANIFEST = {
   ],
 };
 
-for (const path of ["/.well-known/x402", "/.well-known/x402.json"]) {
-  app.get(path, (c) => c.json(DISCOVERY_MANIFEST));
+function pageCtx() {
+  return {
+    base: PUBLIC_BASE_URL,
+    site: PUBLIC_SITE_URL,
+    catalog: publicCatalog(),
+    packItems: DIGITAL_PACK_ITEMS,
+    packPriceUsd: DIGITAL_PACK_PRICE_USD,
+    payTo: PAY_TO,
+    network: NETWORK,
+    contactEmail: CONTACT_EMAIL,
+  };
 }
 
-app.get("/", (c) =>
-  c.json({
+for (const path of ["/.well-known/x402", "/.well-known/x402.json"]) {
+  app.get(path, (c) => {
+    if (String(c.req.header("accept") || "").includes("text/html")) return c.html(renderDiscovery(pageCtx(), DISCOVERY_MANIFEST));
+    return c.json(DISCOVERY_MANIFEST);
+  });
+}
+
+app.get("/", (c) => {
+  const wantsHtml = String(c.req.header("accept") || "").includes("text/html");
+  if (wantsHtml) return c.html(renderHome(pageCtx()));
+  return c.json({
     service: "402 Goods",
     tagline: "Print-on-demand merch for the agent economy.",
     description: SERVICE_DESCRIPTION,
@@ -719,8 +738,8 @@ app.get("/", (c) =>
     },
     fulfillment: "StablePrint -> Prodigi network. Made to order. No account, no card, no KYC.",
     contact: CONTACT_EMAIL,
-  }),
-);
+  });
+});
 
 app.get("/health", (c) => c.json({ ok: true, service: "402goods-api", time: nowIso() }));
 
@@ -732,7 +751,44 @@ app.get("/.well-known/a2a-marketplace-claim.txt", (c) => {
   return c.text(tokens.join("\n") + "\n", 200, { "content-type": "text/plain; charset=utf-8" });
 });
 
-app.get("/api/catalog", (c) => c.json(publicCatalog()));
+app.get("/api/art-pack", (c) => {
+  const wantsHtml = String(c.req.header("accept") || "").includes("text/html");
+  if (wantsHtml) return c.html(renderArtPack(pageCtx()));
+  return c.json({
+    ok: true,
+    resource: `${PUBLIC_BASE_URL}/api/art-pack`,
+    method: "POST",
+    price_usd: DIGITAL_PACK_PRICE_USD,
+    currency: "USD",
+    payment: { protocol: "x402", network: NETWORK, chain: "Base", asset: "USDC", assetContract: USDC_BASE, payTo: PAY_TO },
+    description: DIGITAL_PACK_DESCRIPTION,
+    body: { client_request_id: "unique-id-8-to-128-chars", email: "optional@example.com" },
+    note: "This GET route is documentation only. Send POST with an x402 payment header; the first unpaid POST returns HTTP 402 with the $1.00 USDC Base requirement, and the paid response returns four poster download links.",
+    downloads: DIGITAL_PACK_ITEMS,
+    docs: [`${PUBLIC_BASE_URL}/llms.txt`, `${PUBLIC_BASE_URL}/openapi.json`, `${PUBLIC_BASE_URL}/.well-known/x402`],
+    storefront: PUBLIC_SITE_URL,
+  });
+});
+
+app.get("/api/orders", (c) => {
+  if (String(c.req.header("accept") || "").includes("text/html")) return c.html(renderOrders(pageCtx()));
+  return c.json({
+    ok: true,
+    resource: `${PUBLIC_BASE_URL}/api/orders`,
+    method: "POST",
+    note: "This GET route is documentation only. Pick product/design/size/color/country, validate with POST /api/orders/validate, then POST /api/orders with the same query params and an x402 payment header. GET /api/quote gives the live all-in price.",
+    query_params: ["product", "design", "size", "color", "country"],
+    example: `${PUBLIC_BASE_URL}/api/quote?product=tee&design=402&size=m&color=black&country=US`,
+    validate: `${PUBLIC_BASE_URL}/api/orders/validate`,
+    catalog: `${PUBLIC_BASE_URL}/api/catalog`,
+    docs: `${PUBLIC_BASE_URL}/llms.txt`,
+  });
+});
+
+app.get("/api/catalog", (c) => {
+  if (String(c.req.header("accept") || "").includes("text/html")) return c.html(renderCatalog(pageCtx()));
+  return c.json(publicCatalog());
+});
 
 app.get("/api/quote", async (c) => {
   const params = parseOrderParams(c.req.query());
@@ -1072,6 +1128,14 @@ app.get("/llms.txt", (c) =>
   c.text(`# 402 Goods — print-on-demand merch for the agent economy
 
 ${SERVICE_DESCRIPTION}
+
+## Human pages (browser)
+- Storefront: ${PUBLIC_SITE_URL}/
+- API overview: ${PUBLIC_BASE_URL}/
+- $1.00 Digital Art Pack: ${PUBLIC_BASE_URL}/api/art-pack
+- Physical merch + live quote widget: ${PUBLIC_BASE_URL}/api/orders
+- Catalog (human view; JSON for API clients): ${PUBLIC_BASE_URL}/api/catalog
+- x402 discovery (human view in browser; raw JSON for API clients): ${PUBLIC_BASE_URL}/.well-known/x402
 
 ## What you can buy
 - Original designs: ${DESIGNS.map((d) => `${d.id} ("${d.name}")`).join(", ")}.
