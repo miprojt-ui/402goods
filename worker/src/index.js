@@ -26,6 +26,7 @@ const app = new Hono();
 // Normalize a single trailing slash (/api/art-pack/ -> /api/art-pack) so
 // directory probes and clients that append a slash reach the same routes.
 app.use("*", async (c, next) => {
+  if (c.env && c.env.QUOTE_CACHE) QUOTE_KV = c.env.QUOTE_CACHE;
   const path = c.req.path;
   if (path.length > 1 && path.endsWith("/")) {
     const url = new URL(c.req.url);
@@ -100,7 +101,9 @@ function queryFromAdapter(adapter) {
 // ---------- quote cache + StablePrint ----------
 
 const quoteCache = new Map();
-const QUOTE_TTL_MS = 90_000;
+let QUOTE_KV = null;
+const QUOTE_TTL_MS = 10 * 60_000;
+const QUOTE_KV_TTL_SECONDS = 6 * 60 * 60;
 
 function cacheKey(p) {
   return [p.product, p.design, p.size, p.color, p.country].join("|");
@@ -192,13 +195,30 @@ async function quoteStablePrint(params) {
 
 async function quote(params) {
   const key = cacheKey(params);
+  const now = Date.now();
   const cached = quoteCache.get(key);
-  if (cached && cached.expires > Date.now()) return cached.value;
+  if (cached && cached.expires > now) return cached.value;
+  if (QUOTE_KV) {
+    try {
+      const stored = await QUOTE_KV.get(key, "json");
+      if (stored && stored.value && Number(stored.expires) > now) {
+        quoteCache.set(key, { value: stored.value, expires: Math.min(Number(stored.expires), now + QUOTE_TTL_MS) });
+        return stored.value;
+      }
+    } catch (_) {}
+  }
   const value = await quoteStablePrint(params);
-  quoteCache.set(key, { value, expires: Date.now() + QUOTE_TTL_MS });
+  const memExpires = now + QUOTE_TTL_MS;
+  quoteCache.set(key, { value, expires: memExpires });
+  if (QUOTE_KV) {
+    try {
+      const kvEntry = { value, expires: now + QUOTE_KV_TTL_SECONDS * 1000 };
+      await QUOTE_KV.put(key, JSON.stringify(kvEntry), { expirationTtl: QUOTE_KV_TTL_SECONDS });
+    } catch (_) {}
+  }
   if (quoteCache.size > 500) {
     for (const [k, v] of quoteCache) {
-      if (v.expires <= Date.now()) quoteCache.delete(k);
+      if (v.expires <= now) quoteCache.delete(k);
     }
   }
   return value;

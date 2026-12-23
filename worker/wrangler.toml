@@ -13,3 +13,7 @@ GITHUB_ORDERS_REPO = "miprojt-ui/402goods-orders"
 ORDERS_BRANCH = "main"
 STABLEPRINT_URL = "https://stableprint.dev"
 ATLOS_API_BASE = "https://api.atlos.io/gateway/rest"
+
+[[kv_namespaces]]
+binding = "QUOTE_CACHE"
+id = "a5133055cdeb4a09b82aa715f2c236f5"
