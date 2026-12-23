@@ -208,9 +208,11 @@ async function quote(params) {
     } catch (_) {}
   }
   const value = await quoteStablePrint(params);
-  const memExpires = now + QUOTE_TTL_MS;
+  const transientFailure =
+    !value.sellable && ["supplier_quote_unreachable", "supplier_quote_failed", "invalid_supplier_quote"].includes(value.reason);
+  const memExpires = now + (transientFailure ? 15_000 : QUOTE_TTL_MS);
   quoteCache.set(key, { value, expires: memExpires });
-  if (QUOTE_KV) {
+  if (QUOTE_KV && !transientFailure) {
     try {
       const kvEntry = { value, expires: now + QUOTE_KV_TTL_SECONDS * 1000 };
       await QUOTE_KV.put(key, JSON.stringify(kvEntry), { expirationTtl: QUOTE_KV_TTL_SECONDS });
