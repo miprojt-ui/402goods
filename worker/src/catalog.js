@@ -60,7 +60,7 @@ export const PRODUCTS = {
     subtitle: "AWDis JH001 · relaxed fit · kangaroo pocket",
     supplierSku: "GLOBAL-HOOD-AWD-JH001",
     printAreas: ["front"],
-    artworkKind: "garment",
+    artworkKind: "garment-square",
     colors: [
       { id: "black", name: "Black", ink: "white", mockup: "black" },
       { id: "arctic white", name: "Arctic White", ink: "black", mockup: "arctic-white" },
@@ -69,6 +69,74 @@ export const PRODUCTS = {
     sizeLabels: { s: "S", m: "M", l: "L", xl: "XL", "2xl": "2XL" },
     maxSupplierCost: 55,
     colorNote: "Black & arctic white · sizes S–2XL",
+  },
+  "womens-hoodie": {
+    id: "womens-hoodie",
+    name: "Women's Hoodie",
+    shortName: "Women's Hoodie",
+    subtitle: "AWDis JH001F · women's fit · drawstring hood",
+    supplierSku: "HOOD-AWD-JH001F",
+    printAreas: ["front"],
+    artworkKind: "garment-square",
+    colors: [
+      { id: "black", name: "Black", ink: "white", mockup: "black" },
+      { id: "arctic white", name: "Arctic White", ink: "black", mockup: "arctic-white" },
+    ],
+    sizes: ["s", "m", "l", "xl", "2xl"],
+    sizeLabels: { s: "S", m: "M", l: "L", xl: "XL", "2xl": "2XL" },
+    maxSupplierCost: 70,
+    colorNote: "Black & arctic white · women's fit · sizes S–2XL",
+  },
+  sweatshirt: {
+    id: "sweatshirt",
+    name: "Crew Sweatshirt",
+    shortName: "Sweatshirt",
+    subtitle: "AWDis JH030 · unisex · 80% cotton / 20% polyester",
+    supplierSku: "GLOBAL-SWEAT-AWD-JH030",
+    printAreas: ["front"],
+    artworkKind: "garment-tall",
+    colors: [
+      { id: "black", name: "Black", ink: "white", mockup: "black" },
+      { id: "arctic white", name: "Arctic White", ink: "black", mockup: "arctic-white" },
+    ],
+    sizes: ["s", "m", "l", "xl", "2xl"],
+    sizeLabels: { s: "S", m: "M", l: "L", xl: "XL", "2xl": "2XL" },
+    maxSupplierCost: 55,
+    colorNote: "Black & arctic white · sizes S–2XL",
+  },
+  tumbler: {
+    id: "tumbler",
+    name: "20 oz Tumbler",
+    shortName: "Tumbler",
+    subtitle: "20 oz copper insulated tumbler · wrap print",
+    supplierSku: "H-TUMBLER-20OZ",
+    printAreas: ["default"],
+    artworkKind: "tumbler",
+    colors: [
+      { id: "black", name: "Black", ink: "white", mockup: "black" },
+      { id: "white", name: "White", ink: "black", mockup: "white" },
+    ],
+    sizes: ["600ml / 20oz"],
+    sizeLabels: { "600ml / 20oz": "20 oz" },
+    maxSupplierCost: 45,
+    colorNote: "Black & white · 20 oz",
+  },
+  bottle: {
+    id: "bottle",
+    name: "22 oz Water Bottle",
+    shortName: "Bottle",
+    subtitle: "22 oz copper insulated water bottle · wrap print",
+    supplierSku: "650ML-WATER-BOTTLE",
+    printAreas: ["default"],
+    artworkKind: "bottle",
+    colors: [
+      { id: "black", name: "Black", ink: "white", mockup: "black" },
+      { id: "white", name: "White", ink: "black", mockup: "white" },
+    ],
+    sizes: ["650ml / 22oz"],
+    sizeLabels: { "650ml / 22oz": "22 oz" },
+    maxSupplierCost: 50,
+    colorNote: "Black & white · 22 oz",
   },
   poster: {
     id: "poster",
@@ -135,9 +203,17 @@ export function resolveSize(productId, value) {
 
 export function artworkFile(designId, productId, color) {
   const product = PRODUCTS[productId];
-  if (product.artworkKind === "poster") return `${designId}-poster.png`;
+  if (!product) throw new Error(`unknown product ${productId}`);
+  const kind = product.artworkKind;
+  if (kind === "poster") return `${designId}-poster.png`;
   const ink = color?.ink === "black" ? "black" : "white";
-  return `${designId}-${ink}.png`;
+  if (kind === "garment") return `${designId}-${ink}.png`;
+  if (kind === "garment-square") return `${designId}-square-${ink}.png`;
+  if (kind === "garment-tall") return `${designId}-sweat-${ink}.png`;
+  if (kind === "garment-zip") return `${designId}-zip-${ink}.png`;
+  if (kind === "tumbler") return `${designId}-tumbler-${ink}.png`;
+  if (kind === "bottle") return `${designId}-bottle-${ink}.png`;
+  throw new Error(`unknown artwork kind ${kind}`);
 }
 
 export function artworkUrl(designId, productId, color) {
@@ -161,16 +237,15 @@ export function publicCatalog() {
     tagline: "Print-on-demand merch for the agent economy.",
     payment: { network: "eip155:8453", chain: "Base", asset: "USDC", protocol: "x402" },
     countries: COUNTRIES,
-    designs: DESIGNS.map((d) => ({
-      ...d,
-      mockups: {
-        "tee-black": `assets/mockups/${d.id}-tee-black.png`,
-        "tee-white": `assets/mockups/${d.id}-tee-white.png`,
-        "hoodie-black": `assets/mockups/${d.id}-hoodie-black.png`,
-        "hoodie-arctic-white": `assets/mockups/${d.id}-hoodie-arctic-white.png`,
-        poster: `assets/mockups/${d.id}-poster.png`,
-      },
-    })),
+    designs: DESIGNS.map((d) => {
+      const mockups = { poster: `assets/mockups/${d.id}-poster.png` };
+      for (const pid of PRODUCT_IDS) {
+        const p = PRODUCTS[pid];
+        if (p.artworkKind === "poster") continue;
+        for (const c of p.colors) mockups[`${pid}-${c.mockup}`] = `assets/mockups/${d.id}-${pid}-${c.mockup}.png`;
+      }
+      return { ...d, mockups };
+    }),
     products: PRODUCT_IDS.map((id) => {
       const p = PRODUCTS[id];
       return {
