@@ -7,28 +7,28 @@ export const DESIGNS = [
     name: "402 Payment Required",
     tagline: "HTTP 402, but make it wearable.",
     description:
-      "A ticket-stub typographic print for people who believe the web should settle its own bills. Big 402, crisp rules, zero fluff.",
+      "A paywall poster for your chest: huge 402, PAYMENT REQUIRED, a barcode and the USDC-on-Base footer. Clean, loud, zero fluff.",
   },
   {
     id: "ship-it",
     name: "Ship It",
     tagline: "Payment settled. Production started.",
     description:
-      "A terminal window that walks from a USDC payment to a shipping label. For builders who measure progress in deploys and parcels.",
+      "A shipping label from your agent to the real world: SHIP IT, PAID IN USDC ON BASE, shipped worldwide. For builders who measure progress in deploys and parcels.",
   },
   {
     id: "human-loop",
     name: "Human in the Loop",
     tagline: "Automate the rest.",
     description:
-      "A loop arrow around 402, a reminder that useful agents keep a human in the loop while the boring parts run themselves.",
+      "A circular seal for useful agents: HUMAN IN THE LOOP on the ring, the loop arrow in the middle, AUTOMATE THE REST on the bottom. Keep the human, ship the rest.",
   },
   {
     id: "pipeline",
     name: "Prompt → Pay → Print → Ship",
     tagline: "Four steps. No cart.",
     description:
-      "The whole agent-commerce pipeline on one print: prompt, pay in USDC, print on demand, ship worldwide.",
+      "The whole agent-commerce pipeline on one print, numbered 01 to 04: PROMPT, PAY IN USDC, PRINT ON DEMAND, SHIP WORLDWIDE. No cart, no account, no card.",
   },
 ];
 

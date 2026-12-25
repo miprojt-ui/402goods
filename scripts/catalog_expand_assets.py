@@ -185,13 +185,13 @@ def make_drink_mockup(slug, product, color):
     # artwork overlay (wide art scaled to wrap width)
     ink = "white" if color == "black" else "black"
     art = Image.open(DESIGNS / f"{slug}-{product}-{ink}.png").convert("RGBA")
-    aw = 490
+    aw = 320 if product == 'tumbler' else 290
     art = art.resize((aw, int(art.height * aw / art.width)), Image.LANCZOS)
     # clip artwork to body polygon via mask
     mask = Image.new("L", (W, H), 0)
     ImageDraw.Draw(mask).polygon(pts, fill=255)
     layer = Image.new("RGBA", (W, H), (0, 0, 0, 0))
-    layer.alpha_composite(art, (600 - art.width // 2, (top_y + bot_y) // 2 - art.height // 2))
+    layer.alpha_composite(art, (600 - art.width // 2, top_y + (bot_y - top_y) // 2 - art.height // 2 - 30))
     bg = Image.composite(layer, Image.new("RGBA", (W, H), (0, 0, 0, 0)), mask)
     out = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     base = Image.new("RGBA", (W, H), (20, 22, 28, 255))
